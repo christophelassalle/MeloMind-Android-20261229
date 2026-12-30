@@ -67,9 +67,13 @@ class MainActivity : ComponentActivity() {
                                 Text("Scanner le casque")
                             }
                             foundDevice?.let { device ->
-                                Button(onClick = { connectTo(device) }) {
-                                    @SuppressLint("MissingPermission")
-                                    Text("Connecter : ${device.name ?: device.address}")
+                            Button(onClick = { connectTo(device) }) {
+                                    val deviceName = try {
+                                        device.name ?: device.address
+                                    } catch (_: SecurityException) {
+                                        device.address
+                                    }
+                                    Text("Connecter : $deviceName")
                                 }
                             }
                         } else {
