@@ -15,6 +15,7 @@ import android.os.ParcelUuid
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -25,6 +26,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -61,7 +64,9 @@ class MainActivity : ComponentActivity() {
     private var oscEnabled by mutableStateOf(false)
     private var oscHost by mutableStateOf("192.168.1.10")
     private var oscPort by mutableStateOf("4545")
+
     private var audioFileName by mutableStateOf("Aucun fichier audio sélectionné")
+    private var isAudioPlaying by mutableStateOf(false)
 
     private val requestPermissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -73,7 +78,10 @@ class MainActivity : ComponentActivity() {
         if (uri != null) {
             audioManager.setAudioUri(uri)
             audioFileName = uri.lastPathSegment ?: "Audio chargé"
-            if (isStreaming) audioManager.start()
+            if (isStreaming) {
+                audioManager.start()
+                isAudioPlaying = audioManager.isPlaying
+            }
         }
     }
 
@@ -113,12 +121,21 @@ class MainActivity : ComponentActivity() {
                 for (sample in samples) {
                     signalProcessor.addSample(sample.first, sample.second)
                     if (dataExporter.isRecordingCsv) {
-                        dataExporter.writeCsvRow(now, sample.first, sample.second, latestAnalysis, latestFeedback)
+                        dataExporter.writeCsvRow(
+                            now,
+                            sample.first,
+                            sample.second,
+                            latestAnalysis,
+                            latestFeedback
+                        )
                     }
                 }
                 val last = samples.last()
                 if (dataExporter.isOscEnabled) {
-                    dataExporter.sendOscFloats("/melomind/eeg", floatArrayOf(last.first, last.second))
+                    dataExporter.sendOscFloats(
+                        "/melomind/eeg",
+                        floatArrayOf(last.first, last.second)
+                    )
                 }
                 runOnUiThread {
                     lastP3 = last.first
@@ -132,7 +149,10 @@ class MainActivity : ComponentActivity() {
                 Scaffold(
                     topBar = {
                         Column {
-                            Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Text(
                                     text = "Melomind Studio (Local)",
                                     style = MaterialTheme.typography.titleLarge,
@@ -140,25 +160,56 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             TabRow(selectedTabIndex = selectedTab) {
-                                Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Séance") })
-                                Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Bandes") })
-                                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Export") })
+                                Tab(
+                                    selected = selectedTab == 0,
+                                    onClick = { selectedTab = 0 },
+                                    text = { Text("Séance") }
+                                )
+                                Tab(
+                                    selected = selectedTab == 1,
+                                    onClick = { selectedTab = 1 },
+                                    text = { Text("Bandes") }
+                                )
+                                Tab(
+                                    selected = selectedTab == 2,
+                                    onClick = { selectedTab = 2 },
+                                    text = { Text("Export") }
+                                )
                             }
                         }
                     }
                 ) { padding ->
-                    Column(
+                    Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(padding)
-                            .padding(16.dp)
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        when (selectedTab) {
-                            0 -> SessionTab()
-                            1 -> BandsTab()
-                            2 -> ExportTab()
+                        // Image de fond personnalisée (app/src/main/res/drawable/bg_melomind.jpg)
+                        Image(
+                            painter = painterResource(id = R.drawable.bg_melomind),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        // Voile translucide clair pour garder le texte net et lisible
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.White.copy(alpha = 0.55f))
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(16.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            when (selectedTab) {
+                                0 -> SessionTab()
+                                1 -> BandsTab()
+                                2 -> ExportTab()
+                            }
                         }
                     }
                 }
@@ -188,7 +239,9 @@ class MainActivity : ComponentActivity() {
             // 1. Contrôle qualité P3 / P4
             Card(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     QualityBadge("Électrode P3", latestAnalysis?.p3Quality ?: 0f)
@@ -197,7 +250,10 @@ class MainActivity : ComponentActivity() {
             }
 
             // Bouton Démarrer / Arrêter le flux EEG
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Button(
                     onClick = {
                         if (!isStreaming) {
@@ -205,11 +261,13 @@ class MainActivity : ComponentActivity() {
                             neurofeedbackEngine.reset()
                             bleManager.startEegStream()
                             audioManager.start()
+                            isAudioPlaying = audioManager.isPlaying
                             isStreaming = true
                             statusText = "Streaming EEG actif (250 Hz)"
                         } else {
                             bleManager.stopEegStream()
                             audioManager.pause()
+                            isAudioPlaying = false
                             isStreaming = false
                             statusText = "En pause"
                         }
@@ -233,7 +291,10 @@ class MainActivity : ComponentActivity() {
             val fb = latestFeedback
             if (fb?.isCalibrating == true) {
                 Text("Calibration en cours (fermez les yeux) : ${(fb.calibrationProgress * 100).toInt()} %")
-                LinearProgressIndicator(progress = { fb.calibrationProgress }, modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(
+                    progress = { fb.calibrationProgress },
+                    modifier = Modifier.fillMaxWidth()
+                )
             } else if (latestAnalysis?.isArtifact == true) {
                 Text(
                     "⚠ Artefact détecté (mouvement / clignement) — récompense en pause",
@@ -244,12 +305,26 @@ class MainActivity : ComponentActivity() {
 
             // Jauge de relaxation
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     val scorePct = ((fb?.score ?: 0f) * 100).toInt()
                     val successPct = ((fb?.successRate ?: 0f) * 100).toInt()
-                    Text("Score ${targetBand.name} : $scorePct % (Réussite : $successPct %)", fontWeight = FontWeight.Bold)
-                    LinearProgressIndicator(progress = { fb?.score ?: 0f }, modifier = Modifier.fillMaxWidth().height(12.dp))
-                    Text("Seuil actif : %.3f".format(fb?.currentThreshold ?: 0f), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Score ${targetBand.name} : $scorePct % (Réussite : $successPct %)",
+                        fontWeight = FontWeight.Bold
+                    )
+                    LinearProgressIndicator(
+                        progress = { fb?.score ?: 0f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(12.dp)
+                    )
+                    Text(
+                        "Seuil actif : %.3f".format(fb?.currentThreshold ?: 0f),
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
 
@@ -299,18 +374,60 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            // Audio local
-            OutlinedButton(onClick = { pickAudioLauncher.launch("audio/*") }, modifier = Modifier.fillMaxWidth()) {
+            // Audio local + contrôles Lire / Pause / Arrêt
+            OutlinedButton(
+                onClick = { pickAudioLauncher.launch("audio/*") },
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Text("Choisir un MP3 / WAV local")
             }
             Text("Audio : $audioFileName", style = MaterialTheme.typography.bodySmall)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        audioManager.start()
+                        isAudioPlaying = audioManager.isPlaying
+                    },
+                    enabled = audioManager.selectedUri != null,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Lire")
+                }
+                OutlinedButton(
+                    onClick = {
+                        audioManager.pause()
+                        isAudioPlaying = false
+                    },
+                    enabled = isAudioPlaying,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Pause")
+                }
+                OutlinedButton(
+                    onClick = {
+                        audioManager.stop()
+                        isAudioPlaying = false
+                    },
+                    enabled = audioManager.selectedUri != null,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Arrêt")
+                }
+            }
         }
     }
 
     @Composable
     private fun BandsTab() {
         Text("Tensions brutes", style = MaterialTheme.typography.titleMedium)
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
             Text("P3 : %.2f µV".format(lastP3), style = MaterialTheme.typography.titleLarge)
             Text("P4 : %.2f µV".format(lastP4), style = MaterialTheme.typography.titleLarge)
         }
@@ -341,7 +458,10 @@ class MainActivity : ComponentActivity() {
             },
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text(if (isRecordingCsv) "Arrêter l'enregistrement CSV" else "Démarrer l'enregistrement CSV")
+            Text(
+                if (isRecordingCsv) "Arrêter l'enregistrement CSV"
+                else "Démarrer l'enregistrement CSV"
+            )
         }
         if (lastCsvPath.isNotEmpty()) {
             Text("Fichier : $lastCsvPath", style = MaterialTheme.typography.bodySmall)
@@ -364,7 +484,10 @@ class MainActivity : ComponentActivity() {
             label = { Text("Port UDP (ex: 4545)") },
             modifier = Modifier.fillMaxWidth()
         )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Switch(
                 checked = oscEnabled,
                 onCheckedChange = {
@@ -385,8 +508,15 @@ class MainActivity : ComponentActivity() {
             quality >= 0.4f -> Color(0xFFF57C00)
             else -> Color(0xFFC62828)
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(modifier = Modifier.size(12.dp).background(color, CircleShape))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(12.dp)
+                    .background(color, CircleShape)
+            )
             Text("$label (${(quality * 100).toInt()}%)")
         }
     }
@@ -394,14 +524,19 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun BandBar(label: String, ratio: Float, color: Color) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Text(label)
                 Text("${(ratio * 100).toInt()} %")
             }
             LinearProgressIndicator(
                 progress = { ratio.coerceIn(0f, 1f) },
                 color = color,
-                modifier = Modifier.fillMaxWidth().height(10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
             )
         }
     }
@@ -424,13 +559,17 @@ class MainActivity : ComponentActivity() {
         val settings = ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
-        bluetoothAdapter?.bluetoothLeScanner?.startScan(listOf(filter), settings, object : ScanCallback() {
-            override fun onScanResult(callbackType: Int, result: ScanResult) {
-                foundDevice = result.device
-                statusText = "Casque détecté !"
-                bluetoothAdapter?.bluetoothLeScanner?.stopScan(this)
+        bluetoothAdapter?.bluetoothLeScanner?.startScan(
+            listOf(filter),
+            settings,
+            object : ScanCallback() {
+                override fun onScanResult(callbackType: Int, result: ScanResult) {
+                    foundDevice = result.device
+                    statusText = "Casque détecté !"
+                    bluetoothAdapter?.bluetoothLeScanner?.stopScan(this)
+                }
             }
-        })
+        )
     }
 
     private fun connectTo(device: BluetoothDevice) {
