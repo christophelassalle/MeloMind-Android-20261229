@@ -154,7 +154,7 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "Melomind Studio (Local)",
+                                    text = "Néo Melomind Studio",
                                     style = MaterialTheme.typography.titleLarge,
                                     modifier = Modifier.padding(16.dp)
                                 )
