@@ -1,6 +1,7 @@
 package com.tonapp.melomind
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
 
@@ -10,12 +11,20 @@ class AudioFeedbackManager(private val context: Context) {
     private var currentVolume: Float = 0.5f
     var selectedUri: Uri? = null
         private set
+    val isPlaying: Boolean
+        get() = try { mediaPlayer?.isPlaying == true } catch (_: Exception) { false }
 
     fun setAudioUri(uri: Uri) {
         stopAndRelease()
         selectedUri = uri
         try {
             mediaPlayer = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
                 setDataSource(context, uri)
                 isLooping = true
                 setVolume(currentVolume, currentVolume)
@@ -39,6 +48,17 @@ class AudioFeedbackManager(private val context: Context) {
         try {
             mediaPlayer?.let {
                 if (it.isPlaying) it.pause()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Met en pause et remet la piste audio au tout début */
+    fun stop() {
+        try {
+            mediaPlayer?.let {
+                if (it.isPlaying) it.pause()
+                it.seekTo(0)
             }
         } catch (_: Exception) {
         }
