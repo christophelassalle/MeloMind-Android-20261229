@@ -100,14 +100,19 @@ class MainActivity : ComponentActivity() {
         dataExporter = DataExporter(this)
         audioManager = AudioFeedbackManager(this)
         refreshUniverseTracks()
+        audioManager.playWelcomeScanVoice()
 
         // Fin de calibration : double carillon audio + affichage du résultat
         neurofeedbackEngine.onCalibrationFinished = { result ->
-            audioManager.playCalibrationEndTone()
             runOnUiThread {
-                calibrationResult = result
-                manualThreshold = result.threshold
-                statusText = "Calibration terminée (${result.band.name}) !"
+                try {
+                    calibrationResult = result
+                    manualThreshold = result.threshold
+                    statusText = "Calibration terminée (${result.band.name}) !"
+                    audioManager.playCalibrationEndTone()
+                } catch (t: Throwable) {
+                    statusText = "Calibration terminée (erreur audio : ${t.message})"
+                }
             }
         }
 
