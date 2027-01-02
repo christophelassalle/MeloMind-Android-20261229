@@ -9,6 +9,9 @@ import android.net.Uri
 import android.os.Environment
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.PI
@@ -37,7 +40,8 @@ class AudioFeedbackManager(private val context: Context) {
     val isPlaying: Boolean
         get() = try { mediaPlayer?.isPlaying == true } catch (_: Exception) { false }
 
-    private val toneScope = CoroutineScope(Dispatchers.Default)
+    private val toneScope = CoroutineScope(Dispatchers.IO)
+    private var calibrationLoopJob: Job? = null
 
     // --- 1. Gestion de la boucle audio principale (Sound_universe / Fichier local) ---
 
@@ -203,50 +207,68 @@ class AudioFeedbackManager(private val context: Context) {
         } else {
             "sensor_ok_droite_haut.wav"
         }
-        // Essaie d'abord dans assets/audio/, puis dans Music/MeloMind/ sur le téléphone
         if (!playAssetSound("audio/$fileName")) {
             playExternalMeloMindSound(fileName)
         }
     }
 
-    fun playCalibrationStartAudio() {
-        val played = playAssetSound("audio/19_calibration_fr.mp3")
+    // --- 3. Séquence audio de calibration (Voix puis carillon continu jusqu'à la fin) ---
+
+    fun startCalibrationAudioSequence() {
+        stopCalibrationAudioSequence()
+        // Joue 19_calibration_fr.mp3, puis lance le carillon doux en boucle à la suite
+        val played = playAssetSound(
+            assetPath = "audio/19_calibration_fr.mp3",
+            onComplete = { startCalibrationChimeLoop() }
+        )
         if (!played) {
-            playCalibrationStartTone()
+            // Si le fichier vocal n'est pas trouvé, démarre directement la boucle de carillon
+            startCalibrationChimeLoop()
         }
     }
 
-    // --- 3. Carillons de secours (si un fichier vocal est absent) ---
-
-    fun playCalibrationStartTone() {
-        toneScope.launch {
-            playChime(freqHz = 432.0, durationMs = 700, volume = 0.35f)
+    private fun startCalibrationChimeLoop() {
+        calibrationLoopJob?.cancel()
+        calibrationLoopJob = toneScope.launch {
+            while (isActive) {
+                playChimeSafe(freqHz = 432.0, durationMs = 650, volume = 0.25f)
+                delay(3500L) // Pause apaisante entre chaque tintement
+            }
         }
     }
 
+    fun stopCalibrationAudioSequence() {
+        calibrationLoopJob?.cancel()
+        calibrationLoopJob = null
+        stopVoice()
+    }
+
+    /** Double carillon doux à la fin exacte de la calibration (sécurisé contre tout crash) */
     fun playCalibrationEndTone() {
+        stopCalibrationAudioSequence()
         toneScope.launch {
-            playChime(freqHz = 528.0, durationMs = 550, volume = 0.4f)
-            Thread.sleep(200)
-            playChime(freqHz = 660.0, durationMs = 850, volume = 0.4f)
+            playChimeSafe(freqHz = 528.0, durationMs = 500, volume = 0.35f)
+            delay(180L)
+            playChimeSafe(freqHz = 660.0, durationMs = 800, volume = 0.35f)
         }
     }
 
-    private fun playChime(freqHz: Double, durationMs: Int, volume: Float) {
-        val sampleRate = 44100
-        val numSamples = (sampleRate * durationMs) / 1000
-        val samples = ShortArray(numSamples)
-
-        for (i in 0 until numSamples) {
-            val t = i.toDouble() / sampleRate
-            val attack = (i.toDouble() / (sampleRate * 0.03)).coerceAtMost(1.0)
-            val decay = exp(-3.5 * t / (durationMs / 1000.0))
-            val wave = sin(2.0 * PI * freqHz * t) * attack * decay * volume
-            samples[i] = (wave * Short.MAX_VALUE).toInt().toShort()
-        }
-
+    private fun playChimeSafe(freqHz: Double, durationMs: Int, volume: Float) {
+        var track: AudioTrack? = null
         try {
-            val track = AudioTrack.Builder()
+            val sampleRate = 22050
+            val numSamples = (sampleRate * durationMs) / 1000
+            val samples = ShortArray(numSamples)
+
+            for (i in 0 until numSamples) {
+                val t = i.toDouble() / sampleRate
+                val attack = (i.toDouble() / (sampleRate * 0.04)).coerceAtMost(1.0)
+                val decay = exp(-3.5 * t / (durationMs / 1000.0))
+                val wave = sin(2.0 * PI * freqHz * t) * attack * decay * volume
+                samples[i] = (wave * Short.MAX_VALUE).toInt().toShort()
+            }
+
+            track = AudioTrack.Builder()
                 .setAudioAttributes(buildMediaAttributes())
                 .setAudioFormat(
                     AudioFormat.Builder()
@@ -262,8 +284,12 @@ class AudioFeedbackManager(private val context: Context) {
             track.write(samples, 0, samples.size)
             track.play()
             Thread.sleep(durationMs.toLong() + 100L)
-            track.release()
-        } catch (_: Exception) { }
+        } catch (_: Throwable) {
+            // Attrape toute exception ou erreur native AudioTrack pour éviter un crash de l'app
+        } finally {
+            try { track?.stop() } catch (_: Throwable) { }
+            try { track?.release() } catch (_: Throwable) { }
+        }
     }
 
     private fun buildMediaAttributes(): AudioAttributes =
@@ -273,7 +299,7 @@ class AudioFeedbackManager(private val context: Context) {
             .build()
 
     fun stopAndRelease() {
-        stopVoice()
+        stopCalibrationAudioSequence()
         try { mediaPlayer?.stop() } catch (_: Exception) { }
         try { mediaPlayer?.release() } catch (_: Exception) { }
         mediaPlayer = null
