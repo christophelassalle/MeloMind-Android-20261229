@@ -653,7 +653,7 @@ class MainActivity : ComponentActivity() {
                 onCheckedChange = {
                     oscEnabled = it
                     dataExporter.oscHost = oscHost
-                    dataExporter.oscPort = it.toIntOrNull() ?: 4545
+                    dataExporter.oscPort = oscPort.toIntOrNull() ?: 4545
                     dataExporter.isOscEnabled = it
                 }
             )
