@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
     private var lastP4 by mutableStateOf(0f)
     private var latestAnalysis by mutableStateOf<EegAnalysisResult?>(null)
     private var latestFeedback by mutableStateOf<FeedbackState?>(null)
+    private var calibrationResult by mutableStateOf<CalibrationResult?>(null)
 
     private var targetBand by mutableStateOf(TargetBand.ALPHA)
     private var thresholdMode by mutableStateOf(ThresholdMode.ADAPTIVE)
@@ -90,6 +91,16 @@ class MainActivity : ComponentActivity() {
 
         dataExporter = DataExporter(this)
         audioManager = AudioFeedbackManager(this)
+
+        // Fin de calibration : double carillon audio + affichage du résultat
+        neurofeedbackEngine.onCalibrationFinished = { result ->
+            audioManager.playCalibrationEndTone()
+            runOnUiThread {
+                calibrationResult = result
+                manualThreshold = result.threshold
+                statusText = "Calibration terminée (${result.band.name}) !"
+            }
+        }
 
         // Pipeline DSP -> Neurofeedback -> Audio -> Export
         signalProcessor.onAnalysisReady = { analysis ->
@@ -154,7 +165,7 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "Néo Melomind Studio",
+                                    text = "Néo MeloMind Studio",
                                     style = MaterialTheme.typography.titleLarge,
                                     modifier = Modifier.padding(16.dp)
                                 )
@@ -184,14 +195,12 @@ class MainActivity : ComponentActivity() {
                             .fillMaxSize()
                             .padding(padding)
                     ) {
-                        // Image de fond personnalisée (app/src/main/res/drawable/bg_melomind.jpg)
                         Image(
                             painter = painterResource(id = R.drawable.bg_melomind),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
-                        // Voile translucide clair pour garder le texte net et lisible
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -249,7 +258,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Bouton Démarrer / Arrêter le flux EEG
+            // Bouton Démarrer / Arrêter le flux EEG + Calibration sonore 30s
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -279,7 +288,12 @@ class MainActivity : ComponentActivity() {
 
                 OutlinedButton(
                     onClick = {
-                        if (isStreaming) neurofeedbackEngine.startCalibration(30)
+                        if (isStreaming) {
+                            calibrationResult = null
+                            audioManager.playCalibrationStartTone()
+                            neurofeedbackEngine.startCalibration(30)
+                            statusText = "Calibration en cours (fermez les yeux jusqu'au double carillon)"
+                        }
                     },
                     enabled = isStreaming && latestFeedback?.isCalibrating != true
                 ) {
@@ -290,17 +304,59 @@ class MainActivity : ComponentActivity() {
             // Statut artefact / calibration
             val fb = latestFeedback
             if (fb?.isCalibrating == true) {
-                Text("Calibration en cours (fermez les yeux) : ${(fb.calibrationProgress * 100).toInt()} %")
-                LinearProgressIndicator(
-                    progress = { fb.calibrationProgress },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE3F2FD))
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Calibration sonore en cours : ${(fb.calibrationProgress * 100).toInt()} %",
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Fermez les yeux. Un double carillon retentira à la fin.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        LinearProgressIndicator(
+                            progress = { fb.calibrationProgress },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             } else if (latestAnalysis?.isArtifact == true) {
                 Text(
                     "⚠ Artefact détecté (mouvement / clignement) — récompense en pause",
                     color = Color(0xFFD32F2F),
                     fontWeight = FontWeight.Bold
                 )
+            }
+
+            // Résultat de la dernière calibration
+            calibrationResult?.let { res ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            "Résultat de la calibration (${res.band.name} • ${res.totalDurationSeconds}s)",
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1B5E20)
+                        )
+                        Text("Seuil retenu (cible 75 %) : %.3f".format(res.threshold))
+                        Text(
+                            "Moyenne : %.3f  |  Min : %.3f  |  Max : %.3f".format(res.average, res.min, res.max),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            "Échantillons valides (hors artefacts) : ${res.validSamples}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
             }
 
             // Jauge de relaxation
