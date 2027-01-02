@@ -190,6 +190,23 @@ class AudioFeedbackManager(private val context: Context) {
         voicePlayer = null
     }
 
+    /** Joue un son court depuis Music/MeloMind/Rewards/ lors de la détection du casque au scan */
+    fun playDeviceDetectedSound() {
+        if (playAssetSound("audio/bonus_unlock.wav")) return
+        if (playExternalMeloMindSound("bonus_unlock.wav")) return
+
+        val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+        val rewardsDir = File(musicDir, "MeloMind/Rewards")
+        if (rewardsDir.exists() && rewardsDir.isDirectory) {
+            val validExt = setOf("wav", "mp3", "ogg", "m4a")
+            val firstReward = rewardsDir.walkTopDown()
+                .firstOrNull { it.isFile && it.extension.lowercase() in validExt }
+            if (firstReward != null) {
+                playExternalMeloMindSound(firstReward.name)
+            }
+        }
+    }
+
     fun playConnectionVoice() {
         if (!playAssetSound("audio/01_first_connection_fr.mp3")) {
             playAssetSound("audio/02_other_connection_1_fr.mp3")
@@ -216,13 +233,11 @@ class AudioFeedbackManager(private val context: Context) {
 
     fun startCalibrationAudioSequence() {
         stopCalibrationAudioSequence()
-        // Joue 19_calibration_fr.mp3, puis lance le carillon doux en boucle à la suite
         val played = playAssetSound(
             assetPath = "audio/19_calibration_fr.mp3",
             onComplete = { startCalibrationChimeLoop() }
         )
         if (!played) {
-            // Si le fichier vocal n'est pas trouvé, démarre directement la boucle de carillon
             startCalibrationChimeLoop()
         }
     }
@@ -232,7 +247,7 @@ class AudioFeedbackManager(private val context: Context) {
         calibrationLoopJob = toneScope.launch {
             while (isActive) {
                 playChimeSafe(freqHz = 432.0, durationMs = 650, volume = 0.25f)
-                delay(3500L) // Pause apaisante entre chaque tintement
+                delay(3500L)
             }
         }
     }
@@ -301,7 +316,4 @@ class AudioFeedbackManager(private val context: Context) {
     fun stopAndRelease() {
         stopCalibrationAudioSequence()
         try { mediaPlayer?.stop() } catch (_: Exception) { }
-        try { mediaPlayer?.release() } catch (_: Exception) { }
-        mediaPlayer = null
-    }
-}
+        try { mediaPlayer?.
