@@ -704,6 +704,7 @@ class MainActivity : ComponentActivity() {
                 override fun onScanResult(callbackType: Int, result: ScanResult) {
                     foundDevice = result.device
                     statusText = "Casque détecté !"
+                    audioManager.playDeviceDetectedSound()
                     bluetoothAdapter?.bluetoothLeScanner?.stopScan(this)
                 }
             }
