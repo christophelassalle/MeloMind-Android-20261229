@@ -68,10 +68,18 @@ class MainActivity : ComponentActivity() {
 
     private var audioFileName by mutableStateOf("Aucun fichier audio sélectionné")
     private var isAudioPlaying by mutableStateOf(false)
+    private var wasP3Ok = false
+    private var wasP4Ok = false
+    private var universeTracks by mutableStateOf<List<SoundUniverseTrack>>(emptyList())
+    private var universeDropdownExpanded by mutableStateOf(false)
 
-    private val requestPermissions = registerForActivityResult(
+    private val requestBluetoothPermissions = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { startScan() }
+
+    private val requestAudioPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { refreshUniverseTracks() }
 
     private val pickAudioLauncher = registerForActivityResult(
         ActivityResultContracts.GetContent()
@@ -91,6 +99,7 @@ class MainActivity : ComponentActivity() {
 
         dataExporter = DataExporter(this)
         audioManager = AudioFeedbackManager(this)
+        refreshUniverseTracks()
 
         // Fin de calibration : double carillon audio + affichage du résultat
         neurofeedbackEngine.onCalibrationFinished = { result ->
@@ -105,6 +114,19 @@ class MainActivity : ComponentActivity() {
         // Pipeline DSP -> Neurofeedback -> Audio -> Export
         signalProcessor.onAnalysisReady = { analysis ->
             val feedback = neurofeedbackEngine.process(analysis)
+
+            // Sons de validation quand P3 (gauche) ou P4 (droite) passe au vert (≥ 70 %)
+            val p3Ok = analysis.p3Quality >= 0.7f
+            val p4Ok = analysis.p4Quality >= 0.7f
+            if (p3Ok && !wasP3Ok) {
+                audioManager.playSensorOkSound(isLeft = true)
+            }
+            if (p4Ok && !wasP4Ok) {
+                audioManager.playSensorOkSound(isLeft = false)
+            }
+            wasP3Ok = p3Ok
+            wasP4Ok = p4Ok
+
             audioManager.updateVolume(feedback.score, analysis.isArtifact)
 
             if (dataExporter.isOscEnabled) {
@@ -231,7 +253,7 @@ class MainActivity : ComponentActivity() {
         Text(statusText, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
 
         if (!isConnected) {
-            Button(onClick = { askPermissionsAndScan() }, modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = { askBluetoothPermissionsAndScan() }, modifier = Modifier.fillMaxWidth()) {
                 Text("Scanner le casque Melomind")
             }
             foundDevice?.let { device ->
@@ -258,7 +280,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Bouton Démarrer / Arrêter le flux EEG + Calibration sonore 30s
+            // Boutons Démarrer / Arrêter le flux EEG + Calibration sonore 30s
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -266,6 +288,8 @@ class MainActivity : ComponentActivity() {
                 Button(
                     onClick = {
                         if (!isStreaming) {
+                            wasP3Ok = false
+                            wasP4Ok = false
                             signalProcessor.reset()
                             neurofeedbackEngine.reset()
                             bleManager.startEegStream()
@@ -290,9 +314,9 @@ class MainActivity : ComponentActivity() {
                     onClick = {
                         if (isStreaming) {
                             calibrationResult = null
-                            audioManager.playCalibrationStartTone()
+                            audioManager.playCalibrationStartAudio()
                             neurofeedbackEngine.startCalibration(30)
-                            statusText = "Calibration en cours (fermez les yeux jusqu'au double carillon)"
+                            statusText = "Calibration en cours (fermez les yeux)"
                         }
                     },
                     enabled = isStreaming && latestFeedback?.isCalibrating != true
@@ -430,12 +454,56 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            // Audio local + contrôles Lire / Pause / Arrêt
+            HorizontalDivider()
+
+            // Sélection depuis Music/MeloMind/Sound_universe/
+            Text("Univers sonores (Music/MeloMind/Sound_universe)", fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { universeDropdownExpanded = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = universeTracks.isNotEmpty()
+                    ) {
+                        Text(
+                            if (universeTracks.isEmpty()) "Aucun univers trouvé"
+                            else "Choisir un univers (${universeTracks.size})"
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = universeDropdownExpanded,
+                        onDismissRequest = { universeDropdownExpanded = false }
+                    ) {
+                        universeTracks.forEach { track ->
+                            DropdownMenuItem(
+                                text = { Text(track.displayName) },
+                                onClick = {
+                                    universeDropdownExpanded = false
+                                    audioManager.setAudioFile(track.file)
+                                    audioFileName = track.displayName
+                                    if (isStreaming) {
+                                        audioManager.start()
+                                        isAudioPlaying = audioManager.isPlaying
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+                OutlinedButton(onClick = { askAudioPermissionAndRefresh() }) {
+                    Text("Actualiser")
+                }
+            }
+
+            // Ou sélection manuelle d'un MP3 / WAV local
             OutlinedButton(
                 onClick = { pickAudioLauncher.launch("audio/*") },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Choisir un MP3 / WAV local")
+                Text("Ou parcourir un autre MP3 / WAV")
             }
             Text("Audio : $audioFileName", style = MaterialTheme.typography.bodySmall)
 
@@ -597,13 +665,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun askPermissionsAndScan() {
+    private fun refreshUniverseTracks() {
+        universeTracks = audioManager.listSoundUniverseTracks()
+    }
+
+    private fun askAudioPermissionAndRefresh() {
+        val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        requestAudioPermission.launch(perm)
+    }
+
+    private fun askBluetoothPermissionsAndScan() {
         val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
         } else {
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
-        requestPermissions.launch(perms)
+        requestBluetoothPermissions.launch(perms)
     }
 
     @SuppressLint("MissingPermission")
@@ -636,6 +717,7 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     isConnected = true
                     statusText = "Connecté !"
+                    audioManager.playConnectionVoice()
                 }
             }
             .fail { _, status ->
