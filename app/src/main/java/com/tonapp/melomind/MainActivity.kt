@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity() {
         refreshUniverseTracks()
         audioManager.playWelcomeScanVoice()
 
-        // Fin de calibration sécurisée : affichage du résultat + double bip/carillon
+        // Fin de calibration sécurisée : affichage du résultat + double bip
         neurofeedbackEngine.onCalibrationFinished = { result ->
             runOnUiThread {
                 try {
@@ -111,44 +111,52 @@ class MainActivity : ComponentActivity() {
                     statusText = "Calibration terminée (${result.band.name}) !"
                     audioManager.playCalibrationEndTone()
                 } catch (t: Throwable) {
-                    statusText = "Calibration terminée (erreur audio : ${t.message})"
+                    statusText = "Calibration terminée (erreur : ${t.message})"
                 }
             }
         }
 
         // Pipeline DSP -> Neurofeedback -> Audio -> Export
         signalProcessor.onAnalysisReady = { analysis ->
-            val feedback = neurofeedbackEngine.process(analysis)
+            try {
+                val feedback = neurofeedbackEngine.process(analysis)
 
-            // Sons de validation quand P3 (gauche) ou P4 (droite) passe au vert (≥ 70 %)
-            val p3Ok = analysis.p3Quality >= 0.7f
-            val p4Ok = analysis.p4Quality >= 0.7f
-            if (p3Ok && !wasP3Ok) {
-                audioManager.playSensorOkSound(isLeft = true)
-            }
-            if (p4Ok && !wasP4Ok) {
-                audioManager.playSensorOkSound(isLeft = false)
-            }
-            wasP3Ok = p3Ok
-            wasP4Ok = p4Ok
+                // On ne joue les sons d'électrodes QUE hors calibration
+                if (!feedback.isCalibrating && !audioManager.isCalibrationAudioActive) {
+                    val p3Ok = analysis.p3Quality >= 0.7f
+                    val p4Ok = analysis.p4Quality >= 0.7f
+                    if (p3Ok && !wasP3Ok) {
+                        runOnUiThread { audioManager.playSensorOkSound(isLeft = true) }
+                    }
+                    if (p4Ok && !wasP4Ok) {
+                        runOnUiThread { audioManager.playSensorOkSound(isLeft = false) }
+                    }
+                    wasP3Ok = p3Ok
+                    wasP4Ok = p4Ok
+                }
 
-            audioManager.updateVolume(feedback.score, analysis.isArtifact)
+                audioManager.updateVolume(feedback.score, analysis.isArtifact)
 
-            if (dataExporter.isOscEnabled) {
-                val bp = analysis.bandPowers
-                dataExporter.sendOscFloats(
-                    "/melomind/bands",
-                    floatArrayOf(bp.delta, bp.theta, bp.alpha, bp.smr, bp.beta)
-                )
-                dataExporter.sendOscFloats(
-                    "/melomind/score",
-                    floatArrayOf(feedback.score, if (analysis.isArtifact) 1f else 0f)
-                )
-            }
+                if (dataExporter.isOscEnabled) {
+                    val bp = analysis.bandPowers
+                    dataExporter.sendOscFloats(
+                        "/melomind/bands",
+                        floatArrayOf(bp.delta, bp.theta, bp.alpha, bp.smr, bp.beta)
+                    )
+                    dataExporter.sendOscFloats(
+                        "/melomind/score",
+                        floatArrayOf(feedback.score, if (analysis.isArtifact) 1f else 0f)
+                    )
+                }
 
-            runOnUiThread {
-                latestAnalysis = analysis
-                latestFeedback = feedback
+                runOnUiThread {
+                    latestAnalysis = analysis
+                    latestFeedback = feedback
+                }
+            } catch (t: Throwable) {
+                runOnUiThread {
+                    statusText = "Erreur traitement : ${t.message}"
+                }
             }
         }
 
@@ -645,7 +653,7 @@ class MainActivity : ComponentActivity() {
                 onCheckedChange = {
                     oscEnabled = it
                     dataExporter.oscHost = oscHost
-                    dataExporter.oscPort = oscPort.toIntOrNull() ?: 4545
+                    dataExporter.oscPort = it.toIntOrNull() ?: 4545
                     dataExporter.isOscEnabled = it
                 }
             )
