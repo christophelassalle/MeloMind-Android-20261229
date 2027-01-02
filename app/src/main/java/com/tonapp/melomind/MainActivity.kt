@@ -299,6 +299,7 @@ class MainActivity : ComponentActivity() {
                             statusText = "Streaming EEG actif (250 Hz)"
                         } else {
                             bleManager.stopEegStream()
+                            audioManager.stopCalibrationAudioSequence()
                             audioManager.pause()
                             isAudioPlaying = false
                             isStreaming = false
@@ -314,7 +315,7 @@ class MainActivity : ComponentActivity() {
                     onClick = {
                         if (isStreaming) {
                             calibrationResult = null
-                            audioManager.playCalibrationStartAudio()
+                            audioManager.startCalibrationAudioSequence()
                             neurofeedbackEngine.startCalibration(30)
                             statusText = "Calibration en cours (fermez les yeux)"
                         }
