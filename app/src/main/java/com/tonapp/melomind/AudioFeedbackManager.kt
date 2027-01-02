@@ -316,4 +316,7 @@ class AudioFeedbackManager(private val context: Context) {
     fun stopAndRelease() {
         stopCalibrationAudioSequence()
         try { mediaPlayer?.stop() } catch (_: Exception) { }
-        try { mediaPlayer?.
+        try { mediaPlayer?.release() } catch (_: Exception) { }
+        mediaPlayer = null
+    }
+}
