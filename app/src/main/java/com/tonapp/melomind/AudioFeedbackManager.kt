@@ -28,6 +28,10 @@ class AudioFeedbackManager(private val context: Context) {
     var selectedFile: File? = null
         private set
 
+    /** Empêche les sons d'électrodes de couper la voix de calibration */
+    var isCalibrationAudioActive: Boolean = false
+        private set
+
     val isPlaying: Boolean
         get() = try { mediaPlayer?.isPlaying == true } catch (_: Throwable) { false }
 
@@ -188,6 +192,7 @@ class AudioFeedbackManager(private val context: Context) {
 
     /** Joué dès l'ouverture de l'application pour inviter à scanner/connecter le casque */
     fun playWelcomeScanVoice() {
+        if (isCalibrationAudioActive) return
         if (!playAssetSound("audio/01_first_connection_fr.mp3")) {
             playAssetSound("audio/02_other_connection_1_fr.mp3")
         }
@@ -195,6 +200,7 @@ class AudioFeedbackManager(private val context: Context) {
 
     /** Joué dès que le casque est détecté lors du scan (avec bip de secours garanti) */
     fun playDeviceDetectedSound() {
+        if (isCalibrationAudioActive) return
         if (playAssetSound("audio/bonus_unlock.wav")) return
         if (playExternalMeloMindSound("bonus_unlock.wav")) return
 
@@ -218,6 +224,7 @@ class AudioFeedbackManager(private val context: Context) {
 
     /** Joué dès que le casque est connecté en BLE (avec bip de secours garanti) */
     fun playConnectionVoice() {
+        if (isCalibrationAudioActive) return
         val played = playAssetSound("audio/02_other_connection_1_fr.mp3")
             || playAssetSound("audio/01_first_connection_fr.mp3")
         if (!played) {
@@ -226,10 +233,13 @@ class AudioFeedbackManager(private val context: Context) {
     }
 
     fun playHeadsetAdjustmentVoice() {
+        if (isCalibrationAudioActive) return
         playAssetSound("audio/18_headset_adjustment_fr.mp3")
     }
 
+    /** Ne se déclenche jamais pendant la calibration pour ne pas couper la voix */
     fun playSensorOkSound(isLeft: Boolean) {
+        if (isCalibrationAudioActive) return
         val fileName = if (isLeft) "sensor_ok_gauche_haut.wav" else "sensor_ok_droite_haut.wav"
         val played = playAssetSound("audio/$fileName") || playExternalMeloMindSound(fileName)
         if (!played) {
@@ -237,13 +247,18 @@ class AudioFeedbackManager(private val context: Context) {
         }
     }
 
-    // --- 3. Séquence de calibration 100 % thread-safe (sans AudioTrack ni coroutine) ---
+    // --- 3. Séquence de calibration 100 % thread-safe ---
 
     fun startCalibrationAudioSequence() {
         stopCalibrationAudioSequence()
+        isCalibrationAudioActive = true
         val played = playAssetSound(
             assetPath = "audio/19_calibration_fr.mp3",
-            onComplete = { startCalibrationTickLoop() }
+            onComplete = {
+                if (isCalibrationAudioActive) {
+                    startCalibrationTickLoop()
+                }
+            }
         )
         if (!played) {
             startCalibrationTickLoop()
@@ -254,6 +269,7 @@ class AudioFeedbackManager(private val context: Context) {
         stopCalibrationTickLoopOnly()
         val runnable = object : Runnable {
             override fun run() {
+                if (!isCalibrationAudioActive) return
                 playSafeBeep(ToneGenerator.TONE_PROP_BEEP, 120)
                 mainHandler.postDelayed(this, 4000L)
             }
@@ -268,6 +284,7 @@ class AudioFeedbackManager(private val context: Context) {
     }
 
     fun stopCalibrationAudioSequence() {
+        isCalibrationAudioActive = false
         stopCalibrationTickLoopOnly()
         stopVoice()
     }
