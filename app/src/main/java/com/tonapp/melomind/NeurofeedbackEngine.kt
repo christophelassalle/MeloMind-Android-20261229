@@ -5,6 +5,16 @@ import kotlin.math.roundToInt
 enum class TargetBand { ALPHA, SMR, THETA }
 enum class ThresholdMode { ADAPTIVE, MANUAL }
 
+data class CalibrationResult(
+    val band: TargetBand,
+    val threshold: Float,
+    val average: Float,
+    val min: Float,
+    val max: Float,
+    val validSamples: Int,
+    val totalDurationSeconds: Int
+)
+
 data class FeedbackState(
     val score: Float,              // 0.0 à 1.0 (puissance normalisée pour le volume audio)
     val isRewarding: Boolean,      // true si au-dessus du seuil ET sans artefact
@@ -22,6 +32,10 @@ class NeurofeedbackEngine(
     var thresholdMode: ThresholdMode = ThresholdMode.ADAPTIVE
     var manualThreshold: Float = 0.25f
 
+    var onCalibrationFinished: ((CalibrationResult) -> Unit)? = null
+    var lastCalibrationResult: CalibrationResult? = null
+        private set
+
     private var currentThreshold: Float = 0.25f
     private var lastValidScore: Float = 0.5f
 
@@ -31,9 +45,11 @@ class NeurofeedbackEngine(
     private var isCalibrating = false
     private var calibrationSamples = mutableListOf<Float>()
     private var calibrationTargetCount = 300 // ~30 secondes à 10 Hz
+    private var calibrationDurationSeconds = 30
 
     fun startCalibration(durationSeconds: Int = 30) {
         calibrationSamples.clear()
+        calibrationDurationSeconds = durationSeconds
         calibrationTargetCount = (durationSeconds * 10).coerceAtLeast(10)
         isCalibrating = true
     }
@@ -73,12 +89,26 @@ class NeurofeedbackEngine(
             val progress = (calibrationSamples.size.toFloat() / calibrationTargetCount).coerceIn(0f, 1f)
             if (calibrationSamples.size >= calibrationTargetCount) {
                 val sorted = calibrationSamples.sorted()
-                // Seuil initial fixé au percentile (1 - targetSuccessRate) -> ~75 % au-dessus
                 val idx = ((1f - targetSuccessRate) * (sorted.size - 1)).roundToInt()
                     .coerceIn(0, sorted.lastIndex)
-                currentThreshold = sorted[idx]
-                manualThreshold = currentThreshold
+                val computedThreshold = sorted[idx]
+                val avg = sorted.average().toFloat()
+
+                currentThreshold = computedThreshold
+                manualThreshold = computedThreshold
                 isCalibrating = false
+
+                val result = CalibrationResult(
+                    band = targetBand,
+                    threshold = computedThreshold,
+                    average = avg,
+                    min = sorted.first(),
+                    max = sorted.last(),
+                    validSamples = sorted.size,
+                    totalDurationSeconds = calibrationDurationSeconds
+                )
+                lastCalibrationResult = result
+                onCalibrationFinished?.invoke(result)
             }
             return FeedbackState(
                 score = 0.5f,
@@ -102,7 +132,6 @@ class NeurofeedbackEngine(
                     val sorted = recentValues.sorted()
                     val idx = ((1f - targetSuccessRate) * (sorted.size - 1)).roundToInt()
                         .coerceIn(0, sorted.lastIndex)
-                    // Lissage doux pour éviter les sauts brusques
                     currentThreshold * 0.85f + sorted[idx] * 0.15f
                 } else {
                     currentThreshold
@@ -114,9 +143,8 @@ class NeurofeedbackEngine(
         recentRewards.addLast(isRewarding)
         if (recentRewards.size > historyWindowSize) recentRewards.removeFirst()
 
-        // Normalisation douce autour du seuil pour moduler le volume audio (0.15 à 1.0)
         val normalized = if (currentThreshold > 1e-5f) {
-            ((rawValue / (currentThreshold * 1.5f))).coerceIn(0.15f, 1.0f)
+            (rawValue / (currentThreshold * 1.5f)).coerceIn(0.15f, 1.0f)
         } else {
             0.5f
         }
